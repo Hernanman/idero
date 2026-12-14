@@ -120,8 +120,11 @@ if resultado:
         st.warning("Campos importantes no detectados autom谩ticamente. Revisalos antes de presentar:")
         st.write(campos_vacios)
 
-    salida_invalida = not cab.get("nro_despacho_raw") or not cab.get("fecha_oficializacion")
-    if salida_invalida:
+    modelos_faltantes = [str(i) for i, v in enumerate(vehiculos, 1) if not v.get("id_modelo")]
+    salida_invalida = not cab.get("nro_despacho_raw") or not cab.get("fecha_oficializacion") or bool(modelos_faltantes)
+    if modelos_faltantes:
+        st.error("Modelo DNRPA no identificado en vehículo(s): " + ", ".join(modelos_faltantes) + ". Revisar AB y AC contra la tabla de códigos.")
+    if not cab.get("nro_despacho_raw") or not cab.get("fecha_oficializacion"):
         st.error(
             "No se habilita la descarga porque falta el n煤mero de despacho o la fecha de oficializaci贸n. "
             "Volv茅 a generar el archivo con esta versi贸n del parser."

@@ -59,7 +59,7 @@ def extraer_texto_pdf(pdf_path: str) -> str:
     )
 
 # Configuración DJIM
-DJIM_PARSER_VERSION = "2026.10.07.1"
+DJIM_PARSER_VERSION = "2026.12.14.1"
 DJIM_PRIMERA_FILA_DATOS = 16
 ADUANA_MAP = {
     "paso de los libres": "42",
@@ -527,17 +527,8 @@ def resolver_id_modelo_desde_ab_ac(ab: str, ac: str) -> str:
         return ""
     if combinado in MODELO_DNRPA_POR_AB_AC:
         return MODELO_DNRPA_POR_AB_AC[combinado]
-    tokens_combinado = set(combinado.split())
-    mejor_codigo = ""
-    mejor_score = -1
-    for desc, codigo in MODELO_DNRPA_POR_AB_AC.items():
-        tokens_desc = set(desc.split())
-        if tokens_desc and tokens_desc.issubset(tokens_combinado):
-            score = len(tokens_desc)
-            if score > mejor_score:
-                mejor_score = score
-                mejor_codigo = codigo
-    return mejor_codigo
+    return ""
+
 
 def extraer_vins(texto: str) -> List[str]:
     # VIN/chasis típico: 17 caracteres alfanuméricos, excluyendo I/O/Q. Se priorizan etiquetas AM/VIN/CHASIS.
@@ -636,7 +627,7 @@ def extraer_datos_pdf(pdf_path: str) -> dict:
     zc_peso = extraer_zc_peso_imponible(texto)
     id_marca_resuelto = MARCA_DNRPA.get(aa_pdf or marca, aa_pdf or marca)
     id_tipo_resuelto = resolver_id_tipo_desde_ab(ab_pdf) or buscar(r"\bTIPO[^\n]{0,30}?(\d{1,3})\b", texto)
-    id_modelo_resuelto = resolver_id_modelo_desde_ab_ac(ab_pdf, ac_pdf) or "007"
+    id_modelo_resuelto = resolver_id_modelo_desde_ab_ac(ab_pdf, ac_pdf)
     anio_modelo, anio_fab = extraer_anios(texto)
     vins = extraer_vins(texto)
 
@@ -670,12 +661,23 @@ def extraer_datos_pdf(pdf_path: str) -> dict:
     peso_por_veh = peso_imponible
     vehiculos = []
     for idx, vin in enumerate(vins, start=1):
+        # Asociar cada VIN con su propia página, nunca con el primer ítem.
+        paginas = re.split(r"--- PAGINA \d+ ---", texto)
+        candidatas = [p for p in paginas if vin and vin in extraer_vins(p)]
+        # Si una página contiene varios modelos distintos, no adivinar.
+        pagina = next((p for p in candidatas if extraer_sufijo_pdf(p, "AB") and extraer_sufijo_pdf(p, "AC")), "")
+        if len(set(re.findall(r"\bAB\s*\(([^)]*)\)", pagina, re.I))) > 1 or len(set(re.findall(r"\bAC\s*\(([^)]*)\)", pagina, re.I))) > 1:
+            pagina = ""
+        ab_veh = extraer_sufijo_pdf(pagina, "AB")
+        ac_veh = extraer_sufijo_pdf(pagina, "AC")
+        modelo_veh = resolver_id_modelo_desde_ab_ac(ab_veh, ac_veh) if ab_veh and ac_veh else ""
+        peso_veh = extraer_zc_peso_imponible(pagina) or (peso_por_veh if len(vins) == 1 else "")
         vehiculos.append({
             "orden": str(idx),
             "subitem": str(idx).zfill(4),
             "marca": marca,
             "tipo": id_tipo_resuelto,
-            "modelo": id_modelo_resuelto,
+            "modelo": modelo_veh,
             "lcm_tipo": "0",
             "lcm_nro": lcm_nro,
             "lcm_leyenda": lcm_leyenda,
@@ -688,14 +690,14 @@ def extraer_datos_pdf(pdf_path: str) -> dict:
             "nro_chasis": vin,
             "pais_fab": pais_cod or "203",
             "pais_fab_nombre": pais_nombre or "BRASIL",
-            "peso": peso_por_veh,
+            "peso": peso_veh,
             "monto_fob": "",
             "id_marca": id_marca_resuelto,
             "id_tipo": id_tipo_resuelto,
-            "id_modelo": id_modelo_resuelto,
+            "id_modelo": modelo_veh,
             "aa_pdf": aa_pdf,
-            "ab_pdf": ab_pdf,
-            "ac_pdf": ac_pdf,
+            "ab_pdf": ab_veh,
+            "ac_pdf": ac_veh,
             "si_bloqueado": "N",
         })
 
@@ -778,6 +780,7 @@ def campos_vacios_importantes(datos: dict) -> List[str]:
     ]
     for i, v in enumerate(datos.get("vehiculos", []), start=1):
         checks.append((f"vehiculos[{i}].nro_chasis", v.get("nro_chasis")))
+        checks.append((f"vehiculos[{i}].id_modelo", v.get("id_modelo")))
     return [k for k, v in checks if not v]
 
 def validar_datos(datos: dict, estricto: bool = True) -> None:
@@ -971,7 +974,7 @@ def llenar_djim_excel(datos: dict, template_path: str, output_path: str):
         fila = DJIM_PRIMERA_FILA_DATOS + i
         sh[f"B{fila}"] = veh.get("id_marca", cab.get("id_marca", ""))
         sh[f"C{fila}"] = veh.get("id_tipo", cab.get("id_tipo", veh.get("tipo", "")))
-        sh[f"D{fila}"] = veh.get("id_modelo", cab.get("id_modelo", veh.get("modelo", "")))
+        sh[f"D{fila}"] = veh.get("id_modelo", "")
         sh[f"E{fila}"] = veh.get("lcm_leyenda") or cab.get("lcm_leyenda") or veh.get("lcm_nro", "")
         sh[f"F{fila}"] = veh.get("año_modelo", "")
         sh[f"G{fila}"] = veh.get("año_fab", "")
@@ -1082,7 +1085,7 @@ def generar_txt_dnrpa(datos: dict, output_path: str):
             veh.get("orden", "1"),                           # 04 ORDEN
             veh.get("id_marca", cab.get("id_marca", "")),   # 05 ID_MARCA
             veh.get("tipo", cab.get("id_tipo", "")),         # 06 ID_TIPO
-            veh.get("id_modelo", cab.get("id_modelo", "007")),   # 07 ID_MODELO
+            veh.get("id_modelo", ""),   # 07 ID_MODELO
             veh.get("lcm_tipo", cab.get("lcm_tipo", "0")),  # 08 LCM_TIPO
             veh.get("lcm_nro", cab.get("lcm_nro", "")),     # 09 LCM_NRO
             veh.get("lcm_anio", cab.get("lcm_anio", "")),   # 10 LCM_AÑO (año del IF)
