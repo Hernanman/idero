@@ -59,7 +59,7 @@ def extraer_texto_pdf(pdf_path: str) -> str:
     )
 
 # Configuración DJIM
-DJIM_PARSER_VERSION = "2026.12.14.1"
+DJIM_PARSER_VERSION = "2026.12.14.3"
 DJIM_PRIMERA_FILA_DATOS = 16
 ADUANA_MAP = {
     "paso de los libres": "42",
@@ -103,6 +103,10 @@ MODELO_DNRPA_POR_AB_AC = {
     "SEMI CARGA CONV 3E 1D2D S12 S12 CS": "011",
     "SEMI CARGA CONV 3E ID2D S12": "009",
 }
+
+# Equivalencias de Modelos para valuaciones.xlsx (columnas O, S y T).
+MODELO_DNRPA_POR_AB_AC.update({'SEMI CARGA 3E 3D S3 S3 FP': '001', 'SEMI CARGA CONV 3E 3D S3 FR': '008', 'SEMI CARGA 3E 3D S3 S3 CS': '002', 'SEMI CARGA CONV 3E 3D S3 S3 PC': '003', 'SEMI CARGA CONV 3E 3D S3 S3 VT': '005', 'SEMI CARGA CONV 3E 1D2D S12 S12 CS': '011', 'SEMI CARGA CONV 3E 1D2D S12 S12 PC': '004', 'SEMI CARGA CONV 3E 1D2D S12 VT': '012', 'SEMI CARGA CONV 3E 1D1D1D S111 VBL': '013', 'SEMI CARGA CONV 3E 1D1D1D S111 VT': '007'})
+LCM_POR_MODELO = {'001': 'IF-2025-30976758-APN-SSGP#MEC', '008': 'IF-2025-30976758-APN-SSGP#MEC', '002': 'IF-2025-30976758-APN-SSGP#MEC', '003': 'IF-2025-30976758-APN-SSGP#MEC', '005': 'IF-2025-30976758-APN-SSGP#MEC', '011': 'IF-2025-01103284-APN-SSGP#MEC', '004': 'IF-2025-01103284-APN-SSGP#MEC', '012': 'IF-2025-01103284-APN-SSGP#MEC', '013': 'IF-2025-83639995-APN-SSGP#MEC', '007': 'IF-2025-83639995-APN-SSGP#MEC'}
 
 # ---------------- Parser local por reglas ----------------
 def limpiar_texto(texto: str) -> str:
@@ -672,6 +676,11 @@ def extraer_datos_pdf(pdf_path: str) -> dict:
         ac_veh = extraer_sufijo_pdf(pagina, "AC")
         modelo_veh = resolver_id_modelo_desde_ab_ac(ab_veh, ac_veh) if ab_veh and ac_veh else ""
         peso_veh = extraer_zc_peso_imponible(pagina) or (peso_por_veh if len(vins) == 1 else "")
+        lcm_pdf_veh = extraer_lcm_leyenda(pagina) if pagina else ""
+        lcm_veh = LCM_POR_MODELO.get(modelo_veh, lcm_pdf_veh)
+        m_lcm = re.fullmatch(r"IF-(20\d{2})-(\d{6,10})-[A-Z0-9#-]+", lcm_veh)
+        lcm_nro_veh = m_lcm.group(2) if m_lcm else ""
+        lcm_anio_veh = m_lcm.group(1) if m_lcm else ""
         vehiculos.append({
             "orden": str(idx),
             "subitem": str(idx).zfill(4),
@@ -679,9 +688,11 @@ def extraer_datos_pdf(pdf_path: str) -> dict:
             "tipo": id_tipo_resuelto,
             "modelo": modelo_veh,
             "lcm_tipo": "0",
-            "lcm_nro": lcm_nro,
-            "lcm_leyenda": lcm_leyenda,
-            "lcm_anio": lcm_anio,
+            "lcm_nro": lcm_nro_veh,
+            "lcm_leyenda": lcm_veh,
+            "lcm_anio": lcm_anio_veh,
+            "lcm_pdf": lcm_pdf_veh,
+            "lcm_discrepancia": bool(lcm_pdf_veh and lcm_veh != lcm_pdf_veh),
             "año_modelo": anio_modelo,
             "año_fab": anio_fab,
             "marca_motor": "",
@@ -781,6 +792,7 @@ def campos_vacios_importantes(datos: dict) -> List[str]:
     for i, v in enumerate(datos.get("vehiculos", []), start=1):
         checks.append((f"vehiculos[{i}].nro_chasis", v.get("nro_chasis")))
         checks.append((f"vehiculos[{i}].id_modelo", v.get("id_modelo")))
+        checks.append((f"vehiculos[{i}].lcm_nro", v.get("lcm_nro")))
     return [k for k, v in checks if not v]
 
 def validar_datos(datos: dict, estricto: bool = True) -> None:
@@ -975,7 +987,7 @@ def llenar_djim_excel(datos: dict, template_path: str, output_path: str):
         sh[f"B{fila}"] = veh.get("id_marca", cab.get("id_marca", ""))
         sh[f"C{fila}"] = veh.get("id_tipo", cab.get("id_tipo", veh.get("tipo", "")))
         sh[f"D{fila}"] = veh.get("id_modelo", "")
-        sh[f"E{fila}"] = veh.get("lcm_leyenda") or cab.get("lcm_leyenda") or veh.get("lcm_nro", "")
+        sh[f"E{fila}"] = veh.get("lcm_leyenda") or veh.get("lcm_nro", "")
         sh[f"F{fila}"] = veh.get("año_modelo", "")
         sh[f"G{fila}"] = veh.get("año_fab", "")
         sh[f"H{fila}"] = veh.get("marca_motor", "")
@@ -1087,8 +1099,8 @@ def generar_txt_dnrpa(datos: dict, output_path: str):
             veh.get("tipo", cab.get("id_tipo", "")),         # 06 ID_TIPO
             veh.get("id_modelo", ""),   # 07 ID_MODELO
             veh.get("lcm_tipo", cab.get("lcm_tipo", "0")),  # 08 LCM_TIPO
-            veh.get("lcm_nro", cab.get("lcm_nro", "")),     # 09 LCM_NRO
-            veh.get("lcm_anio", cab.get("lcm_anio", "")),   # 10 LCM_AÑO (año del IF)
+            veh.get("lcm_nro", ""),     # 09 LCM_NRO
+            veh.get("lcm_anio", ""),   # 10 LCM_AÑO (año del IF)
             veh.get("año_modelo", ""),                       # 11 AÑO_MODELO
             veh.get("año_fab", ""),                          # 12 AÑO_FAB
             "000",                                           # 13 ID_MARCA_MOTOR

@@ -13,6 +13,7 @@ st.set_page_config(
 )
 
 st.title("馃搫 DJIM Automatiza 360")
+st.caption(f"Parser activo: {DJIM_PARSER_VERSION}")
 st.caption("Generador local de TXT DNRPA y Excel DJIM desde PDF ARCA-SIM. Sin APIs pagas.")
 
 st.warning(
@@ -120,8 +121,17 @@ if resultado:
         st.warning("Campos importantes no detectados autom谩ticamente. Revisalos antes de presentar:")
         st.write(campos_vacios)
 
+    st.dataframe([{"Chasis": v.get("nro_chasis"), "Modelo": v.get("id_modelo"), "LCM PDF": v.get("lcm_pdf"), "LCM aplicado": v.get("lcm_leyenda"), "Peso": v.get("peso")} for v in vehiculos])
+    diferencias = [v for v in vehiculos if v.get("lcm_discrepancia")]
+    confirmado = True
+    if diferencias:
+        st.warning("El LCM del PDF difiere del catálogo de modelos. Verificá la correspondencia antes de presentar.")
+        confirmado = st.checkbox("Confirmo que corresponde utilizar el LCM del catálogo", key="confirm_lcm_" + resultado["source_key"])
+    lcm_faltantes = [str(i) for i, v in enumerate(vehiculos, 1) if not v.get("lcm_nro") or not v.get("lcm_anio")]
+    if lcm_faltantes:
+        st.error("LCM no identificado en vehículo(s): " + ", ".join(lcm_faltantes))
     modelos_faltantes = [str(i) for i, v in enumerate(vehiculos, 1) if not v.get("id_modelo")]
-    salida_invalida = not cab.get("nro_despacho_raw") or not cab.get("fecha_oficializacion") or bool(modelos_faltantes)
+    salida_invalida = not cab.get("nro_despacho_raw") or not cab.get("fecha_oficializacion") or bool(modelos_faltantes) or bool(lcm_faltantes) or not confirmado
     if modelos_faltantes:
         st.error("Modelo DNRPA no identificado en vehículo(s): " + ", ".join(modelos_faltantes) + ". Revisar AB y AC contra la tabla de códigos.")
     if not cab.get("nro_despacho_raw") or not cab.get("fecha_oficializacion"):
